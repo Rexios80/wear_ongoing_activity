@@ -186,8 +186,19 @@ class OngoingActivityService : LifecycleService() {
         stopSelf()
     }
 
-    @Suppress("DEPRECATION")
     @SuppressLint("DiscouragedApi")
+    private fun resolveDrawable(name: String): Int {
+        val resId =
+            applicationContext.resources.getIdentifier(
+                name,
+                "drawable",
+                applicationContext.packageName,
+            )
+        require(resId != 0) { "Drawable resource '$name' not found" }
+        return resId
+    }
+
+    @Suppress("DEPRECATION")
     private fun startOngoingActivity(arguments: Map<String, Any?>) {
         val channelId = arguments["channelId"] as String
         val channelName = arguments["channelName"] as String
@@ -204,9 +215,10 @@ class OngoingActivityService : LifecycleService() {
 
         val notificationId = (arguments["notificationId"] as Number).toInt()
         val category = arguments["category"] as String
-        val smallIconString = arguments["smallIcon"] as String
-        val staticIconString = arguments["staticIcon"] as String
-        val animatedIconString = arguments["animatedIcon"] as String?
+        val smallIconResId = resolveDrawable(arguments["smallIcon"] as String)
+        val staticIconResId =
+            (arguments["staticIcon"] as String?)?.let(::resolveDrawable) ?: smallIconResId
+        val animatedIconResId = (arguments["animatedIcon"] as String?)?.let(::resolveDrawable)
         val title =
             (arguments["title"] as String?)?.takeIf { it.isNotBlank() }
                 ?: applicationContext.applicationInfo
@@ -229,13 +241,8 @@ class OngoingActivityService : LifecycleService() {
         val notificationBuilder =
             NotificationCompat
                 .Builder(this, channelId)
-                .setSmallIcon(
-                    applicationContext.resources.getIdentifier(
-                        smallIconString,
-                        "drawable",
-                        applicationContext.packageName,
-                    ),
-                ).setContentTitle(title)
+                .setSmallIcon(smallIconResId)
+                .setContentTitle(title)
                 .setContentText(contentText)
                 .setCategory(category)
                 .setOngoing(true)
@@ -250,22 +257,9 @@ class OngoingActivityService : LifecycleService() {
                 notificationId,
                 notificationBuilder,
             ).setTitle(title)
-            .setStaticIcon(
-                applicationContext.resources.getIdentifier(
-                    staticIconString,
-                    "drawable",
-                    applicationContext.packageName,
-                ),
-            ).apply {
-                if (animatedIconString != null) {
-                    setAnimatedIcon(
-                        applicationContext.resources.getIdentifier(
-                            animatedIconString,
-                            "drawable",
-                            applicationContext.packageName,
-                        ),
-                    )
-                }
+            .setStaticIcon(staticIconResId)
+            .apply {
+                animatedIconResId?.let(::setAnimatedIcon)
                 touchIntent?.let(::setTouchIntent)
             }.setStatus(createStatus(arguments))
             .build()
@@ -320,8 +314,7 @@ private fun createStatus(arguments: Map<String, Any?>): Status {
                                 (part["pausedAtMillis"] as Number?)?.toLong()?.minus(bootMillis)
                                     ?: -1
                             val totalDurationMillis =
-                                (part["totalDurationMillis"] as Number?)?.toLong()?.minus(bootMillis)
-                                    ?: -1
+                                (part["totalDurationMillis"] as Number?)?.toLong() ?: -1
 
                             if (type == "timer") {
                                 Status.TimerPart(

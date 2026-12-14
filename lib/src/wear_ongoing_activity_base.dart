@@ -16,7 +16,7 @@ class WearOngoingActivity {
   /// - [category]: The category of the notification
   /// - [foregroundServiceTypes]: The types of activities this app performs as a foreground service
   /// - [smallIcon]: The name of the small icon resource for the notification
-  /// - [staticIcon]: The name of the icon resource to show on the deactivated watch face
+  /// - [staticIcon]: The name of the icon resource to show on the deactivated watch face (defaults to [smallIcon] if omitted)
   /// - [animatedIcon]: The name of the icon resource to show on the activated watch face
   /// - [status]: The status of the ongoing activity
   /// - [title]: The title for the notification and ongoing activity (defaults to the app name if omitted)
@@ -33,7 +33,7 @@ class WearOngoingActivity {
       ForegroundServiceType.manifest,
     },
     required String smallIcon,
-    required String staticIcon,
+    String? staticIcon,
     String? animatedIcon,
     required OngoingActivityStatus status,
     String? title,
@@ -48,7 +48,7 @@ class WearOngoingActivity {
       (v, e) => v | e.value,
     ),
     'smallIcon': smallIcon,
-    'staticIcon': staticIcon,
+    'staticIcon': staticIcon ?? smallIcon,
     'animatedIcon': animatedIcon,
     'title': title,
     'contentText': contentText,
