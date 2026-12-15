@@ -24,31 +24,24 @@ class _MyHomePageState extends State<MyHomePage> {
         templates: [
           '#label#: #count#',
         ],
-        parts: [
-          TextPart(name: 'label', text: 'Count'),
-          TextPart(name: 'count', text: '$_counter'),
-        ],
+        parts: {
+          'label': const TextPart('Count'),
+          'count': TextPart('$_counter'),
+        },
       );
 
   void _start() async {
     setState(() => _ongoing = true);
     await WearOngoingActivity.start(
-      channelId: 'ongoing_activity',
-      channelName: 'Ongoing Activity',
-      notificationId: 12345,
       category: NotificationCategory.workout,
       smallIcon: 'ic_launcher',
-      staticIcon: 'ic_launcher',
       status: _status,
     );
 
     _updateTimer = Timer.periodic(
       const Duration(seconds: 1),
-      (timer) async {
+      (timer) {
         setState(() => _counter++);
-
-        // If the activity is not started yet, return and try again later
-        if (!await WearOngoingActivity.isOngoing()) return;
         unawaited(WearOngoingActivity.update(_status));
       },
     );

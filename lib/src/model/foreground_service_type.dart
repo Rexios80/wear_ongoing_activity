@@ -6,10 +6,6 @@ enum ForegroundServiceType {
   /// A special value indicates to use all types set in manifest file
   manifest(-1),
 
-  /// The default foreground service type if not been set in manifest file
-  @Deprecated('This constant was deprecated in API level 34. Do not use.')
-  none(0),
-
   /// Data(photo, file, account) upload/download, backup/restore, import/export, fetch, transfer over network between device and cloud
   dataSync(1),
 

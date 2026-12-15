@@ -49,27 +49,24 @@ import 'package:wear_ongoing_activity/wear_ongoing_activity.dart';
 
 void main() {
   WearOngoingActivity.start(
-    channelId: 'ongoing_activity',
-    channelName: 'Ongoing Activity',
-    notificationId: 12345,
     category: NotificationCategory.workout,
     // This must be a file in `android/app/src/main/res/drawable`
     smallIcon: 'ic_launcher',
-    // This must be a file in `android/app/src/main/res/drawable`
-    staticIcon: 'ic_launcher',
     status: OngoingActivityStatus(
       templates: [
         '#type#: #time#',
       ],
-      parts: [
-        TextPart(name: 'type', text: 'countup'),
-        StopwatchPart(name: 'time', timeZero: DateTime.now()),
-      ],
+      parts: {
+        'type': const TextPart('countup'),
+        'time': StopwatchPart(timeZero: DateTime.now()),
+      },
     ),
   );
 }
 
 ```
+
+Use `OngoingActivityStatus.forPart(part)` for single-part statuses. Optional parameters include `staticIcon` (defaults to `smallIcon`), `animatedIcon`, `title` (defaults to the app name), `contentText`, `channelId`, `channelName`, `notificationId`, and `foregroundServiceTypes`.
 
 Update an activity
 
@@ -79,25 +76,23 @@ Update an activity
 import 'package:wear_ongoing_activity/wear_ongoing_activity.dart';
 
 void main() async {
-  if (!await WearOngoingActivity.isOngoing()) {
-    // Attempting to update an activity that is not ongoing will throw an error
-    return;
-  }
-
-  await WearOngoingActivity.update(
+  final updated = await WearOngoingActivity.update(
     OngoingActivityStatus(
       templates: [
         '#type#: #time#',
       ],
-      parts: [
-        TextPart(name: 'type', text: 'countdown'),
-        TimerPart(
-          name: 'time',
+      parts: {
+        'type': const TextPart('countdown'),
+        'time': TimerPart(
           timeZero: DateTime.now().add(const Duration(minutes: 5)),
         ),
-      ],
+      },
     ),
   );
+
+  if (!updated) {
+    // No ongoing activity is currently running
+  }
 }
 
 ```
