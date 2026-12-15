@@ -1,24 +1,28 @@
-import 'package:json_annotation/json_annotation.dart';
-import 'package:wear_ongoing_activity/wear_ongoing_activity.dart';
-
-part 'ongoing_activity_status.g.dart';
+import 'package:wear_ongoing_activity/src/model/status/status_part.dart';
 
 /// The status of the ongoing activity
-@JsonSerializable(createFactory: false)
 class OngoingActivityStatus {
   /// The templates for this ongoing activity
   ///
   /// Status [parts] can be substituted into these templates using hashtags.
-  /// For example: `#type#: #time#` will substitute in the [parts] named
+  /// For example: `#type#: #time#` will substitute in the [parts] keyed by
   /// `type` and `time`.
   final List<String> templates;
 
-  /// The parts for this ongoing activity
-  final List<StatusPart> parts;
+  /// The parts for this ongoing activity, keyed by template placeholder name
+  final Map<String, StatusPart> parts;
 
   /// Constructor
-  OngoingActivityStatus({required this.templates, required this.parts});
+  const OngoingActivityStatus({required this.templates, required this.parts});
+
+  /// Convenience status displaying a single [part]
+  OngoingActivityStatus.forPart(StatusPart part)
+    : templates = const ['#part#'],
+      parts = {'part': part};
 
   /// To json
-  Map<String, dynamic> toJson() => _$OngoingActivityStatusToJson(this);
+  Map<String, Object?> toJson() => {
+    'templates': templates,
+    'parts': parts.map((name, part) => MapEntry(name, part.toJson())),
+  };
 }

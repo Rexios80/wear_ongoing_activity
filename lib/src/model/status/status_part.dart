@@ -1,73 +1,70 @@
-import 'package:json_annotation/json_annotation.dart';
-import 'package:wear_ongoing_activity/src/convert.dart';
-import 'package:wear_ongoing_activity/src/model/status/status_part_type.dart';
-import 'package:wear_ongoing_activity/src/model/status/timer_or_stopwatch_part.dart';
-
-part 'status_part.g.dart';
-
 /// Base class for status parts
-abstract class StatusPart {
-  /// The type of this part
-  final StatusPartType type;
-
-  /// The name of this part
-  final String name;
-
+sealed class StatusPart {
   /// Constructor
-  StatusPart({required this.type, required this.name});
+  const StatusPart();
 
   /// To json
-  Map<String, dynamic> toJson();
+  Map<String, Object?> toJson();
 }
 
 /// A text part
-@JsonSerializable(createFactory: false)
-class TextPart extends StatusPart {
+final class TextPart extends StatusPart {
   /// The text
   final String text;
 
   /// Constructor
-  TextPart({
-    super.type = StatusPartType.text,
-    required super.name,
-    required this.text,
-  }) : assert(type == StatusPartType.text);
+  const TextPart(this.text);
 
-  /// To json
   @override
-  Map<String, dynamic> toJson() => _$TextPartToJson(this);
+  Map<String, Object?> toJson() => {'type': 'text', 'text': text};
+}
+
+/// Base class for timer or stopwatch parts
+sealed class TimerOrStopwatchPart extends StatusPart {
+  /// Timestamp of the time at which this timer or stopwatch started running
+  final DateTime timeZero;
+
+  /// Timestamp of the time when this timer or stopwatch was paused
+  final DateTime? pausedAt;
+
+  /// Total duration of this timer or stopwatch, useful to display as a progress bar or similar
+  final Duration? totalDuration;
+
+  /// Constructor
+  const TimerOrStopwatchPart({
+    required this.timeZero,
+    this.pausedAt,
+    this.totalDuration,
+  });
+
+  @override
+  Map<String, Object?> toJson() => {
+    'type': switch (this) {
+      TimerPart() => 'timer',
+      StopwatchPart() => 'stopwatch',
+    },
+    'timeZeroMillis': timeZero.millisecondsSinceEpoch,
+    'pausedAtMillis': pausedAt?.millisecondsSinceEpoch,
+    'totalDurationMillis': totalDuration?.inMilliseconds,
+  };
 }
 
 /// A timer part
-@JsonSerializable(createFactory: false)
-class TimerPart extends TimerOrStopwatchPart {
+final class TimerPart extends TimerOrStopwatchPart {
   /// Constructor
-  TimerPart({
-    super.type = StatusPartType.timer,
-    required super.name,
+  const TimerPart({
     required super.timeZero,
     super.pausedAt,
     super.totalDuration,
-  }) : assert(type == StatusPartType.timer);
-
-  /// To json
-  @override
-  Map<String, dynamic> toJson() => _$TimerPartToJson(this);
+  });
 }
 
 /// A stopwatch part
-@JsonSerializable(createFactory: false)
-class StopwatchPart extends TimerOrStopwatchPart {
+final class StopwatchPart extends TimerOrStopwatchPart {
   /// Constructor
-  StopwatchPart({
-    super.type = StatusPartType.stopwatch,
-    required super.name,
+  const StopwatchPart({
     required super.timeZero,
     super.pausedAt,
     super.totalDuration,
-  }) : assert(type == StatusPartType.stopwatch);
-
-  /// To json
-  @override
-  Map<String, dynamic> toJson() => _$StopwatchPartToJson(this);
+  });
 }

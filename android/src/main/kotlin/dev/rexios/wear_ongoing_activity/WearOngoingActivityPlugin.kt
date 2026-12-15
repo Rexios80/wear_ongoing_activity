@@ -7,8 +7,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -70,11 +68,11 @@ class WearOngoingActivityPlugin :
     ) {
         val ongoingActivity = OngoingActivity.recoverOngoingActivity(applicationContext)
         if (ongoingActivity == null) {
-            result.error("NOT_ONGOING", "No ongoing activity is running", null)
+            result.success(false)
             return
         }
         ongoingActivity.update(applicationContext, createStatus(arguments))
-        result.success(null)
+        result.success(true)
     }
 }
 
@@ -216,7 +214,6 @@ private fun resolveDrawable(
     return resId
 }
 
-@Suppress("DEPRECATION")
 private fun buildStartRequest(
     context: Context,
     arguments: Map<String, Any?>,
@@ -239,17 +236,7 @@ private fun buildStartRequest(
                 .toString()
     val contentText = arguments["contentText"] as String?
     val status = createStatus(arguments)
-    val requestedType =
-        (arguments["foregroundServiceType"] as Number?)?.toInt()
-            ?: ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
-    val foregroundServiceType =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            requestedType == ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE
-        ) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
-        } else {
-            requestedType
-        }
+    val foregroundServiceType = (arguments["foregroundServiceType"] as Number).toInt()
 
     val touchIntent =
         context.packageManager
@@ -309,7 +296,7 @@ private fun buildStartRequest(
 @Suppress("UNCHECKED_CAST")
 private fun createStatus(arguments: Map<String, Any?>): Status {
     val templates = arguments["templates"] as List<String>
-    val parts = arguments["parts"] as List<Map<String, Any?>>
+    val parts = arguments["parts"] as Map<String, Map<String, Any?>>
 
     return Status
         .Builder()
@@ -317,9 +304,8 @@ private fun createStatus(arguments: Map<String, Any?>): Status {
             for (template in templates) {
                 addTemplate(template)
             }
-            for (part in parts) {
+            for ((name, part) in parts) {
                 val type = part["type"]
-                val name = part["name"] as String
                 val statusPart =
                     when (type) {
                         "text" -> Status.TextPart(part["text"] as String)
