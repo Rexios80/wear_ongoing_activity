@@ -23,6 +23,8 @@ AndroidManifest.xml
 </application>
 ```
 
+Set `android:stopWithTask="false"` if the ongoing activity should keep running when the app is swiped away from Recent Apps.
+
 Make sure to request notification permission before starting an activity. Also request any permissions required for the specified `foregroundServiceTypes`.
 
 <!-- embedme example/readme/getting_started.dart -->
