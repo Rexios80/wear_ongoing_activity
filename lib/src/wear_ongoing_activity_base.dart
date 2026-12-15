@@ -20,7 +20,10 @@ abstract final class WearOngoingActivity {
   /// - [foregroundServiceTypes]: The types of activities this app performs as a foreground service
   ///
   /// [smallIcon], [staticIcon], and [animatedIcon] must exist in
-  /// `android/app/src/main/res/drawable`.
+  /// `android/app/src/main/res/drawable`. Because they are looked up dynamically
+  /// by name, apps with Android resource shrinking enabled (default in Flutter
+  /// release builds) must keep those drawables in
+  /// `android/app/src/main/res/raw/keep.xml` via `tools:keep`.
   static Future<void> start({
     required NotificationCategory category,
     required String smallIcon,
