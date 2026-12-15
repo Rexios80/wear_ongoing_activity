@@ -25,6 +25,14 @@ AndroidManifest.xml
 
 Set `android:stopWithTask="false"` if the ongoing activity should keep running when the app is swiped away from Recent Apps.
 
+Icons passed by name should be monochrome drawables in `android/app/src/main/res/drawable`. Because they are resolved dynamically at runtime, Flutter release builds (which enable Android resource shrinking by default) will strip them unless kept in `android/app/src/main/res/raw/keep.xml`:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_ongoing_activity" />
+```
+
 Make sure to request notification permission before starting an activity. Also request any permissions required for the specified `foregroundServiceTypes`.
 
 <!-- embedme example/readme/getting_started.dart -->
