@@ -1,17 +1,18 @@
 package dev.rexios.wear_ongoing_activity
 
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
-import android.os.Binder
-import android.os.IBinder
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
@@ -25,240 +26,334 @@ class WearOngoingActivityPlugin :
     FlutterPlugin,
     MethodCallHandler {
     private lateinit var channel: MethodChannel
-
-    private var ongoingActivityService: OngoingActivityService? = null
-    private val ongoingActivityServiceConnection =
-        object : ServiceConnection {
-            override fun onServiceConnected(
-                name: ComponentName,
-                service: IBinder,
-            ) {
-                val binder = service as OngoingActivityService.LocalBinder
-                ongoingActivityService = binder.ongoingActivityService
-            }
-
-            override fun onServiceDisconnected(name: ComponentName) {
-                ongoingActivityService = null
-            }
-        }
+    private lateinit var applicationContext: Context
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
+        applicationContext = flutterPluginBinding.applicationContext
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, "wear_ongoing_activity")
         channel.setMethodCallHandler(this)
-
-        val context = flutterPluginBinding.applicationContext
-        val serviceIntent = Intent(context, OngoingActivityService::class.java)
-        context.bindService(
-            serviceIntent,
-            ongoingActivityServiceConnection,
-            Context.BIND_AUTO_CREATE,
-        )
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
     }
 
+    @Suppress("UNCHECKED_CAST")
     override fun onMethodCall(
         call: MethodCall,
         result: Result,
     ) {
         when (call.method) {
-            "start" -> ongoingActivityService!!.start(call, result)
-            "isOngoing" -> ongoingActivityService!!.isOngoing(call, result)
-            "update" -> ongoingActivityService!!.update(call, result)
-            "stop" -> ongoingActivityService!!.stop(call, result)
-            else -> return result.notImplemented()
+            "start" ->
+                OngoingActivityService.enqueueStart(
+                    applicationContext,
+                    call.arguments as Map<String, Any?>,
+                    result,
+                )
+
+            "isOngoing" ->
+                result.success(OngoingActivity.recoverOngoingActivity(applicationContext) != null)
+
+            "update" ->
+                updateOngoingActivity(call.arguments as Map<String, Any?>, result)
+
+            "stop" -> OngoingActivityService.requestStop(applicationContext, result)
+
+            else -> result.notImplemented()
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun updateOngoingActivity(
+        arguments: Map<String, Any?>,
+        result: Result,
+    ) {
+        val ongoingActivity = OngoingActivity.recoverOngoingActivity(applicationContext)
+        if (ongoingActivity == null) {
+            result.error("NOT_ONGOING", "No ongoing activity is running", null)
+            return
+        }
+        ongoingActivity.update(applicationContext, createStatus(arguments))
+        result.success(null)
     }
 }
 
+private data class StartRequest(
+    val notificationId: Int,
+    val notification: Notification,
+    val foregroundServiceType: Int,
+    val result: Result,
+)
+
 class OngoingActivityService : LifecycleService() {
-    private val localBinder = LocalBinder()
+    companion object {
+        private var currentInstance: OngoingActivityService? = null
+        private val pendingStarts = ArrayDeque<StartRequest>()
+        private val pendingStopResults = mutableListOf<Result>()
 
-    private lateinit var notificationManager: NotificationManager
+        // A new start supersedes any stop queued behind an earlier pending start.
+        private fun completePendingStops() {
+            if (pendingStopResults.isEmpty()) return
+            val stopResults = pendingStopResults.toList()
+            pendingStopResults.clear()
+            stopResults.forEach { it.success(null) }
+        }
 
-    inner class LocalBinder : Binder() {
-        internal val ongoingActivityService: OngoingActivityService
-            get() = this@OngoingActivityService
+        fun enqueueStart(
+            context: Context,
+            arguments: Map<String, Any?>,
+            result: Result,
+        ) {
+            val request =
+                try {
+                    buildStartRequest(context, arguments, result)
+                } catch (e: Exception) {
+                    result.error("START_FAILED", e.message, null)
+                    return
+                }
+            pendingStarts.addLast(request)
+            try {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, OngoingActivityService::class.java),
+                )
+                completePendingStops()
+            } catch (e: Exception) {
+                pendingStarts.remove(request)
+                result.error("START_FAILED", e.message, null)
+            }
+        }
+
+        fun requestStop(
+            context: Context,
+            result: Result,
+        ) {
+            if (pendingStarts.isNotEmpty()) {
+                // Defer stop until onStartCommand satisfies the startForeground() contract.
+                pendingStopResults.add(result)
+                return
+            }
+
+            currentInstance?.stopOngoingActivity()
+                ?: context.stopService(Intent(context, OngoingActivityService::class.java))
+            result.success(null)
+        }
     }
+
+    private var isForeground = false
 
     override fun onCreate() {
         super.onCreate()
-
-        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        currentInstance = this
     }
 
-    override fun onBind(intent: Intent): IBinder {
-        super.onBind(intent)
-        return localBinder
+    override fun onDestroy() {
+        isForeground = false
+        if (currentInstance === this) {
+            currentInstance = null
+        }
+        super.onDestroy()
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun createStatus(arguments: Map<String, Any>): Status {
-        val templates = arguments["templates"] as List<String>
-        val parts = arguments["parts"] as List<Map<String, Any>>
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        super.onStartCommand(intent, flags, startId)
 
-        return Status
-            .Builder()
-            .apply {
-                for (template in templates) {
-                    addTemplate(template)
-                }
-                for (part in parts) {
-                    val type = part["type"]
-                    val name = part["name"] as String
-                    val statusPart =
-                        when (type) {
-                            "text" -> Status.TextPart(part["text"] as String)
-                            "timer", "stopwatch" -> {
-                                val bootMillis =
-                                    System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        val request = pendingStarts.removeFirstOrNull()
+        if (request == null) {
+            if (!isForeground) {
+                stopSelf(startId)
+            }
+            return START_NOT_STICKY
+        }
 
-                                val timeZeroMillis = part["timeZeroMillis"] as Long - bootMillis
-                                val pausedAtMillis =
-                                    (part["pausedAtMillis"] as Long?)?.minus(bootMillis) ?: -1
-                                val totalDurationMillis =
-                                    (part["totalDurationMillis"] as Long?)?.minus(bootMillis) ?: -1
+        try {
+            ServiceCompat.startForeground(
+                this,
+                request.notificationId,
+                request.notification,
+                request.foregroundServiceType,
+            )
+            isForeground = true
+            request.result.success(null)
+        } catch (e: Exception) {
+            request.result.error("START_FAILED", e.message, null)
+            if (!isForeground && pendingStarts.isEmpty()) {
+                stopSelf(startId)
+            }
+        }
 
-                                when (type) {
-                                    "timer" ->
-                                        Status.TimerPart(
-                                            timeZeroMillis,
-                                            pausedAtMillis,
-                                            totalDurationMillis,
-                                        )
+        if (pendingStarts.isEmpty() && pendingStopResults.isNotEmpty()) {
+            stopOngoingActivity()
+            completePendingStops()
+        }
 
-                                    "stopwatch" ->
-                                        Status.StopwatchPart(
-                                            timeZeroMillis,
-                                            pausedAtMillis,
-                                            totalDurationMillis,
-                                        )
+        return START_NOT_STICKY
+    }
 
-                                    else -> throw IllegalArgumentException("Unknown type: $type")
-                                }
+    private fun stopOngoingActivity() {
+        isForeground = false
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+}
+
+@SuppressLint("DiscouragedApi")
+private fun resolveDrawable(
+    context: Context,
+    name: String,
+): Int {
+    val resId =
+        context.resources.getIdentifier(
+            name,
+            "drawable",
+            context.packageName,
+        )
+    require(resId != 0) { "Drawable resource '$name' not found" }
+    return resId
+}
+
+@Suppress("DEPRECATION")
+private fun buildStartRequest(
+    context: Context,
+    arguments: Map<String, Any?>,
+    result: Result,
+): StartRequest {
+    val channelId = arguments["channelId"] as String
+    val channelName = arguments["channelName"] as String
+    val notificationId = (arguments["notificationId"] as Number).toInt()
+    val category = arguments["category"] as String
+    val smallIconResId = resolveDrawable(context, arguments["smallIcon"] as String)
+    val staticIconResId =
+        (arguments["staticIcon"] as String?)?.let { resolveDrawable(context, it) }
+            ?: smallIconResId
+    val animatedIconResId =
+        (arguments["animatedIcon"] as String?)?.let { resolveDrawable(context, it) }
+    val title =
+        (arguments["title"] as String?)?.takeIf { it.isNotBlank() }
+            ?: context.applicationInfo
+                .loadLabel(context.packageManager)
+                .toString()
+    val contentText = arguments["contentText"] as String?
+    val status = createStatus(arguments)
+    val requestedType =
+        (arguments["foregroundServiceType"] as Number?)?.toInt()
+            ?: ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+    val foregroundServiceType =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            requestedType == ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE
+        ) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+        } else {
+            requestedType
+        }
+
+    val touchIntent =
+        context.packageManager
+            .getLaunchIntentForPackage(context.packageName)
+            ?.let {
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    it,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
+
+    val notificationBuilder =
+        NotificationCompat
+            .Builder(context, channelId)
+            .setSmallIcon(smallIconResId)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setCategory(category)
+            .setOngoing(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(touchIntent)
+
+    OngoingActivity
+        .Builder(
+            context,
+            notificationId,
+            notificationBuilder,
+        ).setTitle(title)
+        .setStaticIcon(staticIconResId)
+        .apply {
+            animatedIconResId?.let(::setAnimatedIcon)
+            touchIntent?.let(::setTouchIntent)
+        }.setStatus(status)
+        .build()
+        .apply(context)
+
+    val notification = notificationBuilder.build()
+
+    val channel =
+        NotificationChannel(
+            channelId,
+            channelName,
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+        }
+    context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+
+    return StartRequest(notificationId, notification, foregroundServiceType, result)
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun createStatus(arguments: Map<String, Any?>): Status {
+    val templates = arguments["templates"] as List<String>
+    val parts = arguments["parts"] as List<Map<String, Any?>>
+
+    return Status
+        .Builder()
+        .apply {
+            for (template in templates) {
+                addTemplate(template)
+            }
+            for (part in parts) {
+                val type = part["type"]
+                val name = part["name"] as String
+                val statusPart =
+                    when (type) {
+                        "text" -> Status.TextPart(part["text"] as String)
+                        "timer", "stopwatch" -> {
+                            val bootMillis =
+                                System.currentTimeMillis() - SystemClock.elapsedRealtime()
+
+                            val timeZeroMillis =
+                                (part["timeZeroMillis"] as Number).toLong() - bootMillis
+                            val pausedAtMillis =
+                                (part["pausedAtMillis"] as Number?)?.toLong()?.minus(bootMillis)
+                                    ?: -1
+                            val totalDurationMillis =
+                                (part["totalDurationMillis"] as Number?)?.toLong() ?: -1
+
+                            if (type == "timer") {
+                                Status.TimerPart(
+                                    timeZeroMillis,
+                                    pausedAtMillis,
+                                    totalDurationMillis,
+                                )
+                            } else {
+                                Status.StopwatchPart(
+                                    timeZeroMillis,
+                                    pausedAtMillis,
+                                    totalDurationMillis,
+                                )
                             }
-
-                            else -> throw IllegalArgumentException("Unknown type: $type")
                         }
 
-                    addPart(name, statusPart)
-                }
-            }.build()
-    }
+                        else -> throw IllegalArgumentException("Unknown type: $type")
+                    }
 
-    @SuppressLint("DiscouragedApi")
-    private fun resolveDrawable(name: String): Int {
-        val resId =
-            applicationContext.resources.getIdentifier(
-                name,
-                "drawable",
-                applicationContext.packageName,
-            )
-        require(resId != 0) { "Drawable resource '$name' not found" }
-        return resId
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    fun start(
-        call: MethodCall,
-        result: Result,
-    ) {
-        val arguments = call.arguments as Map<String, Any>
-        val channelId = arguments["channelId"] as String
-        val channelName = arguments["channelName"] as String
-        val channel =
-            NotificationChannel(
-                channelId,
-                channelName,
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                setSound(null, null)
-                enableVibration(false)
+                addPart(name, statusPart)
             }
-        notificationManager.createNotificationChannel(channel)
-
-        val notificationId = arguments["notificationId"] as Int
-        val category = arguments["category"] as String
-        val smallIconResId = resolveDrawable(arguments["smallIcon"] as String)
-        val staticIconResId =
-            (arguments["staticIcon"] as String?)?.let(::resolveDrawable) ?: smallIconResId
-        val animatedIconResId = (arguments["animatedIcon"] as String?)?.let(::resolveDrawable)
-        val title =
-            (arguments["title"] as String?)?.takeIf { it.isNotBlank() }
-                ?: applicationContext.applicationInfo
-                    .loadLabel(applicationContext.packageManager)
-                    .toString()
-        val contentText = arguments["contentText"] as String?
-        val touchIntent =
-            applicationContext.packageManager
-                .getLaunchIntentForPackage(applicationContext.packageName)
-                ?.let {
-                    PendingIntent.getActivity(
-                        this,
-                        0,
-                        it,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                }
-
-        val notificationBuilder =
-            NotificationCompat
-                .Builder(this, channelId)
-                .setSmallIcon(smallIconResId)
-                .setContentTitle(title)
-                .setContentText(contentText)
-                .setCategory(category)
-                .setOngoing(true)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setSilent(true)
-                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .setContentIntent(touchIntent)
-
-        OngoingActivity
-            .Builder(
-                this,
-                notificationId,
-                notificationBuilder,
-            ).setTitle(title)
-            .setStaticIcon(staticIconResId)
-            .apply {
-                animatedIconResId?.let(::setAnimatedIcon)
-                touchIntent?.let(::setTouchIntent)
-            }.setStatus(createStatus(arguments))
-            .build()
-            .apply(this)
-
-        val foregroundServiceType = arguments["foregroundServiceType"] as Int
-        startForeground(notificationId, notificationBuilder.build(), foregroundServiceType)
-
-        result.success(null)
-    }
-
-    fun isOngoing(
-        call: MethodCall,
-        result: Result,
-    ) {
-        result.success(OngoingActivity.recoverOngoingActivity(this) != null)
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    @SuppressLint("MissingPermission")
-    fun update(
-        call: MethodCall,
-        result: Result,
-    ) {
-        val arguments = call.arguments as Map<String, Any>
-        OngoingActivity.recoverOngoingActivity(this)!!.update(this, createStatus(arguments))
-        result.success(null)
-    }
-
-    fun stop(
-        call: MethodCall,
-        result: Result,
-    ) {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        result.success(null)
-    }
+        }.build()
 }
