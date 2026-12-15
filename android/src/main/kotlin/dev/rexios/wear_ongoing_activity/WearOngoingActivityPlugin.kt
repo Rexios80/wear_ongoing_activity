@@ -162,12 +162,32 @@ class OngoingActivityService : LifecycleService() {
                 channelId,
                 channelName,
                 NotificationManager.IMPORTANCE_DEFAULT,
-            )
+            ).apply {
+                setSound(null, null)
+                enableVibration(false)
+            }
         notificationManager.createNotificationChannel(channel)
 
         val notificationId = arguments["notificationId"] as Int
         val category = arguments["category"] as String
         val smallIconString = arguments["smallIcon"] as String
+        val title =
+            (arguments["title"] as String?)?.takeIf { it.isNotBlank() }
+                ?: applicationContext.applicationInfo
+                    .loadLabel(applicationContext.packageManager)
+                    .toString()
+        val contentText = arguments["contentText"] as String?
+        val touchIntent =
+            applicationContext.packageManager
+                .getLaunchIntentForPackage(applicationContext.packageName)
+                ?.let {
+                    PendingIntent.getActivity(
+                        this,
+                        0,
+                        it,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                }
 
         val notificationBuilder =
             NotificationCompat
@@ -178,10 +198,14 @@ class OngoingActivityService : LifecycleService() {
                         "drawable",
                         applicationContext.packageName,
                     ),
-                ).setCategory(category)
+                ).setContentTitle(title)
+                .setContentText(contentText)
+                .setCategory(category)
                 .setOngoing(true)
-
-        val ongoingActivityStatus = createStatus(arguments)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setSilent(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setContentIntent(touchIntent)
 
         val staticIconString = arguments["staticIcon"] as String
         val animatedIconString = arguments["animatedIcon"] as String?
@@ -191,7 +215,8 @@ class OngoingActivityService : LifecycleService() {
                 this,
                 notificationId,
                 notificationBuilder,
-            ).setStaticIcon(
+            ).setTitle(title)
+            .setStaticIcon(
                 applicationContext.resources.getIdentifier(
                     staticIconString,
                     "drawable",
@@ -207,15 +232,8 @@ class OngoingActivityService : LifecycleService() {
                         ),
                     )
                 }
-            }.setTouchIntent(
-                // Open this app
-                PendingIntent.getActivity(
-                    this,
-                    0,
-                    applicationContext.packageManager.getLaunchIntentForPackage(applicationContext.packageName),
-                    PendingIntent.FLAG_IMMUTABLE,
-                ),
-            ).setStatus(ongoingActivityStatus)
+                touchIntent?.let(::setTouchIntent)
+            }.setStatus(createStatus(arguments))
             .build()
             .apply(this)
 

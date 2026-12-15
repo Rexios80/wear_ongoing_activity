@@ -19,6 +19,8 @@ class WearOngoingActivity {
   /// - [staticIcon]: The name of the icon resource to show on the deactivated watch face
   /// - [animatedIcon]: The name of the icon resource to show on the activated watch face
   /// - [status]: The status of the ongoing activity
+  /// - [title]: The title for the notification and ongoing activity (defaults to the app name if omitted)
+  /// - [contentText]: Optional content text for the notification
   ///
   /// [smallIcon], [staticIcon], and [animatedIcon] must exist in
   /// `android/app/src/main/res/drawable`.
@@ -34,6 +36,8 @@ class WearOngoingActivity {
     required String staticIcon,
     String? animatedIcon,
     required OngoingActivityStatus status,
+    String? title,
+    String? contentText,
   }) => _channel.invokeMethod('start', {
     'channelId': channelId,
     'channelName': channelName,
@@ -46,6 +50,8 @@ class WearOngoingActivity {
     'smallIcon': smallIcon,
     'staticIcon': staticIcon,
     'animatedIcon': animatedIcon,
+    'title': title,
+    'contentText': contentText,
     ...jsonMapEncode(status.toJson()),
   });
 
