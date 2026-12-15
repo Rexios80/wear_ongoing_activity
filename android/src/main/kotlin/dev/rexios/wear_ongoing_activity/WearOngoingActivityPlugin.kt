@@ -233,6 +233,7 @@ class OngoingActivityService : LifecycleService() {
     }
 
     @Suppress("UNCHECKED_CAST")
+    @SuppressLint("MissingPermission")
     fun update(
         call: MethodCall,
         result: Result,
